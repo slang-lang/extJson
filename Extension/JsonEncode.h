@@ -10,7 +10,11 @@
 // Project includes
 #include <Core/Designtime/BuildInTypes/StringType.h>
 #include <Core/Extensions/ExtensionMethod.h>
+#include <Core/Runtime/BuildInTypes/BoolType.h>
+#include <Core/Runtime/BuildInTypes/DoubleType.h>
+#include <Core/Runtime/BuildInTypes/Int32Type.h>
 #include <Core/Runtime/BuildInTypes/StringType.h>
+#include <Core/Runtime/BuildInTypes/VoidType.h>
 #include <Core/Runtime/Exceptions.h>
 #include <Core/VirtualMachine/Controller.h>
 #include "Defines.h"
@@ -46,85 +50,81 @@ public:
 
         Json::Value root;
         Json::Reader reader;
-        reader.parse( param_string, root );
+        if ( !reader.parse( param_string, root ) ) {
+            throw Runtime::Exceptions::RuntimeException( "invalid JSON: " + reader.getFormattedErrorMessages() );
+        }
 
-        *result = *Controller::Instance().repository()->createReference("JsonObject", ANONYMOUS_OBJECT, PrototypeConstraints(), Repository::InitilizationType::Final );
-
-        parse( root, result );
+        encode( root, result );
 
 		return Runtime::ControlFlow::Normal;
 	}
 
 private:
-    void parse( const Json::Value& value, Runtime::Object* result ) const {
-        for ( const auto& name : value.getMemberNames() ) {
-            const Json::Value& sub = value[ name ];
+    // The libJson objects set up their type and their members inside of their constructors,
+    // so we have to construct them just like a script would do it.
+    static void construct( const std::string& type, const ParameterList& params, Runtime::Object* result ) {
+        *result = *Controller::Instance().repository()->createReference( type, ANONYMOUS_OBJECT, PrototypeConstraints(), Repository::InitilizationType::Final );
 
-            if ( sub.isArray() ) {
-                auto* jsonArray = Controller::Instance().repository()->createReference("JsonArray", ANONYMOUS_OBJECT, PrototypeConstraints(), Repository::InitilizationType::Final );
+        check( result->Constructor( params ) );
+    }
 
-                //parseArray( sub, jsonArray );
+    static void addMember( Runtime::Object* parent, ParameterList params, const Json::Value& value ) {
+        Runtime::Object member;
+        encode( value, &member );
 
-                result->defineMember( name, jsonArray );
-            }
-            else if ( sub.isObject() ) {
-                auto* jsonObject = Controller::Instance().repository()->createReference("JsonObject", ANONYMOUS_OBJECT, PrototypeConstraints(), Repository::InitilizationType::Final );
+        params.push_back( Parameter::CreateRuntime( "JsonValue", member.getValue(), member.getReference() ) );
 
-                parseObject( sub, jsonObject );
+        Runtime::VoidType tmp;
+        check( parent->execute( &tmp, "addMember", params ) );
+    }
 
-                result->defineMember( name, jsonObject );
-            }
-            else {
-                auto* jsonValue = Controller::Instance().repository()->createReference("JsonValue", ANONYMOUS_OBJECT, PrototypeConstraints(), Repository::InitilizationType::Final );
-
-                {   // mValue
-                    auto* mValueSymbol = jsonValue->resolve( "mValue", false, Visibility::Designtime );
-                    if ( !mValueSymbol ) {
-                        throw Runtime::Exceptions::InvalidSymbol( "mValue" );
-                    }
-
-                    auto *mValueObject = dynamic_cast<Runtime::Object*>( mValueSymbol );
-                    mValueObject->setValue( sub.asString() );
-                }
-                {   // mValueType
-                    auto* mValueTypeSymbol = jsonValue->resolve( "mValue", false, Visibility::Designtime );
-                    if ( !mValueTypeSymbol ) {
-                        throw Runtime::Exceptions::InvalidSymbol( "mValueType" );
-                    }
-
-                    auto *mValueTypeObject = dynamic_cast<Runtime::Object*>( mValueTypeSymbol );
-                    mValueTypeObject->setValue( 5 );
-                }
-            }
+    // promotes exceptions which have been thrown inside of a script method
+    static void check( Runtime::ControlFlow::E controlflow ) {
+        if ( controlflow != Runtime::ControlFlow::Normal ) {
+            throw controlflow;
         }
     }
 
-    void parseObject( const Json::Value& value, Runtime::Object* result ) const {
-        for ( const auto& name : value.getMemberNames() ) {
-            const Json::Value& sub = value[ name ];
+    static void encode( const Json::Value& value, Runtime::Object* result ) {
+        ParameterList params;
 
-            if ( sub.isArray() ) {
-                auto* jsonArray = Controller::Instance().repository()->createInstance("JsonArray", ANONYMOUS_OBJECT);
+        switch ( value.type() ) {
+            case Json::arrayValue:
+                construct( "JsonArray", params, result );
 
-                //parseArray( sub, jsonArray );
+                for ( const auto& element : value ) {
+                    addMember( result, ParameterList(), element );
+                }
+                return;
+            case Json::objectValue:
+                construct( "JsonObject", params, result );
 
-                result->defineMember( name, jsonArray );
-            }
-            else if ( sub.isObject() ) {
-                auto* jsonObject = Controller::Instance().repository()->createInstance("JsonObject", ANONYMOUS_OBJECT);
-
-                parseObject( sub, jsonObject );
-
-                result->defineMember( name, jsonObject );
-            }
-            else {
-                auto* jsonValue = Controller::Instance().repository()->createInstance("JsonValue", ANONYMOUS_OBJECT);
-
-                parse( sub, jsonValue );
-
-                result->defineMember( name, jsonValue );
-            }
+                for ( const auto& name : value.getMemberNames() ) {
+                    addMember( result, { Parameter::CreateRuntime( Runtime::StringType::TYPENAME, name ) }, value[ name ] );
+                }
+                return;
+            case Json::nullValue:
+                break;
+            case Json::booleanValue:
+                params.push_back( Parameter::CreateRuntime( Runtime::BoolType::TYPENAME, value.asBool() ) );
+                break;
+            case Json::intValue:
+            case Json::uintValue:
+                if ( value.isInt64() ) {
+                    params.push_back( Parameter::CreateRuntime( Runtime::Int32Type::TYPENAME, static_cast<int64_t>( value.asInt64() ) ) );
+                    break;
+                }
+                // too large for an integer
+                // fall through
+            case Json::realValue:
+                params.push_back( Parameter::CreateRuntime( Runtime::DoubleType::TYPENAME, value.asDouble() ) );
+                break;
+            case Json::stringValue:
+                params.push_back( Parameter::CreateRuntime( Runtime::StringType::TYPENAME, value.asString() ) );
+                break;
         }
+
+        construct( "JsonValue", params, result );
     }
 };
 
