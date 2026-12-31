@@ -52,6 +52,7 @@ public:
 		toJson( param_object, value );
 
 		Json::FastWriter writer;
+		writer.omitEndingLineFeed();
 
 		*result = Runtime::StringType( writer.write( value ) );
 
