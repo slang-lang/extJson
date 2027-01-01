@@ -81,7 +81,7 @@ private:
 
 			if ( obj->isAtomicType() ) {
                 if ( sub.isObject() || sub.isArray() ) {
-                    throw "not atomic: '" + name + "'";
+                    throw Runtime::Exceptions::RuntimeException( "not atomic: '" + name + "'" );
                 }
 
                 switch ( obj->getValue().type() ) {
@@ -90,7 +90,7 @@ private:
                     case Slang::Runtime::AtomicValue::Type::FLOAT:  obj->setValue( sub.asFloat() ); break;
                     case Slang::Runtime::AtomicValue::Type::INT:    obj->setValue( sub.asInt() ); break;
                     case Slang::Runtime::AtomicValue::Type::STRING: obj->setValue( sub.asString() ); break;
-                    default: throw "invalid_type";
+                    default: throw Runtime::Exceptions::RuntimeException( "invalid type: '" + name + "'" );
                 }
 			}
 			else {
